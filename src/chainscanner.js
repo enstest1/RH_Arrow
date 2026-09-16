@@ -71,6 +71,9 @@ let _rpcPressureUntil = 0;
 let _lastPressureLog = 0;
 let _lastWssEventLog = 0;
 let _wssBackoffMs = 1500;
+/** Coalesce rapid WSS newHeads so P0 always inspects the latest head, not every block. */
+let _p0Target = null;
+let _p0Pumping = false;
 
 function catchUpBatch() {
   return Math.max(1, Math.min(32, Number(process.env.CHAIN_CATCHUP_BATCH) || 8));
@@ -285,6 +288,33 @@ export async function resolveBlockTransactions(provider, block) {
 }
 
 /**
+ * One eth_getBlockByNumber(true) so dRPC does not force per-tx getTransaction.
+ * @param {import('ethers').Provider} provider
+ * @param {number} blockNumber
+ */
+async function fetchBlockWithTxs(provider, blockNumber) {
+  const hex = '0x' + Number(blockNumber).toString(16);
+  if (typeof provider.send === 'function') {
+    try {
+      const raw = await provider.send('eth_getBlockByNumber', [hex, true]);
+      if (raw) {
+        return {
+          number: Number(raw.number),
+          hash: raw.hash,
+          transactions: Array.isArray(raw.transactions) ? raw.transactions : [],
+          prefetchedTransactions: Array.isArray(raw.transactions)
+            ? raw.transactions.filter((t) => t && typeof t === 'object')
+            : [],
+        };
+      }
+    } catch {
+      /* unit tests / providers without this path fall back */
+    }
+  }
+  return provider.getBlock(blockNumber, true);
+}
+
+/**
  * Advance lastProcessed only through a hole-free prefix so inspecting a new
  * head never marks older missed blocks as done.
  * @param {number} n
@@ -331,7 +361,7 @@ export async function processBlock(blockNumber, overrides = {}) {
   const fetchStarted = Date.now();
   auditEvent('block_seen', { blockNumber, blockSeenAt: fetchStarted });
 
-  const fetchFn = () => provider.getBlock(blockNumber, true);
+  const fetchFn = () => fetchBlockWithTxs(provider, blockNumber);
   const priority = overrides.priority || 'p0';
   let block;
   try {
@@ -604,6 +634,29 @@ export async function handleNewHead(blockNumber, meta = {}) {
 }
 
 /**
+ * Drain coalesced WSS heads: inspect only the newest queued block.
+ * dRPC/RH emit many newHeads per second; full getBlock takes seconds.
+ */
+async function pumpLiveHead() {
+  if (_p0Pumping) return;
+  _p0Pumping = true;
+  try {
+    while (_running && _p0Target != null) {
+      const n = _p0Target;
+      _p0Target = null;
+      try {
+        await handleNewHead(n, { source: 'wss' });
+      } catch (e) {
+        log('[CHAIN] block error: ' + (e.message || e));
+      }
+    }
+  } finally {
+    _p0Pumping = false;
+    if (_running && _p0Target != null) void pumpLiveHead();
+  }
+}
+
+/**
  * HTTP head observation (health / fallback). Always jumps to the newest head.
  * @param {number} head
  */
@@ -711,7 +764,17 @@ function connectWebSocket() {
 
     ws.on('block', (blockNumber) => {
       if (myGen !== _wsGen) return;
-      handleNewHead(blockNumber, { source: 'wss' }).catch((e) => log('[CHAIN] block error: ' + e.message));
+      const n = Number(blockNumber);
+      if (!Number.isFinite(n)) return;
+      _httpHead = _httpHead == null ? n : Math.max(_httpHead, n);
+      _wsConnected = true;
+      _lastWsBlockNumber = n;
+      _lastWsBlockAt = Date.now();
+      _mode = 'websocket';
+      // WSS newHeads is the live cursor; full getBlock inspect trails by RPC RTT.
+      markLiveScanned(n);
+      _p0Target = _p0Target == null ? n : Math.max(_p0Target, n);
+      void pumpLiveHead();
     });
 
     const onDisconnect = () => {
@@ -881,6 +944,8 @@ export function stopChainScanner() {
   _catchingUp = false;
   _catchUpTo = null;
   _liveBusy = 0;
+  _p0Target = null;
+  _p0Pumping = false;
   _recentQueue.length = 0;
   _recentQueued.clear();
   _recentRunning = false;

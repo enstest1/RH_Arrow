@@ -90,6 +90,24 @@ test('rate-limited primary stays on cooldown and is skipped', async () => {
   assert.equal(pool.activeLabel, 'http-secondary');
 });
 
+test('sendRawRace returns the first HTTP hash', async () => {
+  const pool = new HttpRpcPool([
+    { url: 'http://127.0.0.1:1/slow', label: 'http-slow' },
+    { url: 'http://127.0.0.1:1/fast', label: 'http-fast' },
+  ], {
+    sendImpl: async (ep) => {
+      if (ep.label.includes('slow')) {
+        await new Promise((r) => setTimeout(r, 80));
+        return '0xslow';
+      }
+      return '0xfast';
+    },
+  });
+  const r = await pool.sendRawRace('0xabc');
+  assert.equal(r.hash, '0xfast');
+  assert.equal(r.label, 'http-fast');
+});
+
 test('public HTTP is always listed as a fallback endpoint', () => {
   const list = listHttpEndpoints();
   assert.ok(list.some((e) => e.url.includes('rpc.mainnet.chain.robinhood.com')));

@@ -6,6 +6,27 @@ const NATIVE = '0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE';
 const EMPTY_PROOF = ['0x0000000000000000000000000000000000000000000000000000000000000000'];
 /** Canonical OpenSea SeaDrop deploy — same on Robinhood Chain (4663). */
 export const SEADROP_ADDRESS = process.env.SEADROP_ADDRESS || '0x00005EA00Ac477B1030CE78506496e8C2dE24bf5';
+export const BLOCKSCOUT_URL = process.env.BLOCKSCOUT_URL || 'https://robinhoodchain.blockscout.com';
+/** mintPublic(address,address,address,uint256) — what the wallet actually calls. */
+export const MINT_PUBLIC_SELECTOR = '0x161ac21f';
+export const MINT_PUBLIC_SIG = 'mintPublic(address nftContract, address feeRecipient, address minterIfNotPayer, uint256 quantity)';
+
+/**
+ * Blockscout contract page so the operator can read the live method.
+ * @param {string} address
+ */
+export function explorerAddressUrl(address) {
+  return `${BLOCKSCOUT_URL}/address/${address}`;
+}
+
+/**
+ * Write-contract tab — closest “here is the function” link on RH explorer.
+ * @param {string} address
+ */
+export function explorerWriteUrl(address) {
+  return `${BLOCKSCOUT_URL}/address/${address}?tab=write_contract`;
+}
+
 const SEADROP_ABI = [
   'function mintPublic(address nftContract, address feeRecipient, address minterIfNotPayer, uint256 quantity) payable',
   'function getPublicDrop(address nftContract) view returns (tuple(uint80 mintPrice, uint48 startTime, uint48 endTime, uint16 maxTotalMintableByWallet, uint16 feeBps, bool restrictFeeRecipients))',
@@ -34,13 +55,21 @@ export const PATTERNS = [
       const allowlistProof = { proof: EMPTY_PROOF, quantityLimitPerWallet: 0n,
         pricePerToken: cond.pricePerToken, currency: cond.currency };
       const value = BigInt(cond.currency) === BigInt(NATIVE) ? BigInt(cond.pricePerToken) * qty : 0n;
+      const maxWallet = Number(cond.quantityLimitPerWallet);
+      const publicOpensAt = Number(cond.startTimestamp);
+      const nftAddress = contract.target ?? contract.address;
       return { fn: 'claim',
         args: [receiver, qty, cond.currency, cond.pricePerToken, allowlistProof, '0x'],
         value,
         onchainPriceEth: ethers.formatEther(cond.pricePerToken),
+        maxWallet,
+        publicOpensAt,
+        methodSig: 'claim(address receiver, uint256 quantity, address currency, uint256 pricePerToken, AllowlistProof, bytes)',
+        methodUrl: explorerWriteUrl(nftAddress),
         notes: [`phase ${id}`, `price ${ethers.formatEther(cond.pricePerToken)} ETH`,
+                `max/wallet ${maxWallet || 'unlimited'}`,
                 gated ? 'ALLOWLIST-GATED: empty proof will revert (use official site for this phase)' : 'public phase',
-                `starts ${cond.startTimestamp}`],
+                publicOpensAt ? `opens ${new Date(publicOpensAt * 1000).toISOString()}` : `starts ${cond.startTimestamp}`],
         gated };
     },
   },
@@ -73,22 +102,32 @@ export const PATTERNS = [
       const start = Number(pd.startTime);
       const end = Number(pd.endTime);
       const maxWallet = Number(pd.maxTotalMintableByWallet);
+      // Clock time first — countdown alone is easy to miss while arming.
+      const openIso = start ? new Date(start * 1000).toISOString() : null;
+      const endIso = end ? new Date(end * 1000).toISOString() : null;
       const phase =
-        now < start ? `opens in ${start - now}s` :
-        now > end ? 'ENDED' :
+        now < start ? `opens ${openIso} (in ${start - now}s)` :
+        (end && now > end) ? `ENDED ${endIso}` :
         'PUBLIC OPEN';
       const notes = [
-        'SeaDrop mintPublic → ' + SEADROP_ADDRESS.slice(0, 10) + '…',
-        `price ${ethers.formatEther(price)} ETH/token`,
+        'SeaDrop mintPublic → ' + SEADROP_ADDRESS,
+        `price ${ethers.formatEther(price)} ETH/token (on-chain getPublicDrop — OpenSea page can lag)`,
         `max/wallet ${maxWallet}`,
         phase,
+        'method ' + explorerWriteUrl(SEADROP_ADDRESS),
       ];
-      if (Number(qty) > maxWallet) notes.push(`⚠ qty ${qty} > max/wallet ${maxWallet} — will revert`);
+      if (maxWallet && Number(qty) > maxWallet) notes.push(`⚠ qty ${qty} > max/wallet ${maxWallet} — will revert`);
       return {
         data,
         to: SEADROP_ADDRESS,
         value,
         onchainPriceEth: ethers.formatEther(price),
+        maxWallet,
+        publicOpensAt: start || null,
+        publicEndsAt: end || null,
+        methodSig: MINT_PUBLIC_SIG,
+        methodSelector: MINT_PUBLIC_SELECTOR,
+        methodUrl: explorerWriteUrl(SEADROP_ADDRESS),
         notes,
         gated: false,
       };

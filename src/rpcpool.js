@@ -60,6 +60,9 @@ function alchemyWssFromEnv() {
 
 function labelFor(url, fallback) {
   const u = String(url || '').toLowerCase();
+  if (u.includes('drpc.live') || u.includes('drpc.org') || u.includes('lb.drpc')) {
+    return fallback.startsWith('wss') || u.startsWith('ws') ? 'drpc-wss' : 'drpc-http';
+  }
   if (u.includes('alchemy.com')) return fallback.startsWith('wss') ? 'alchemy-wss' : 'alchemy-http';
   if (u.includes('rpc.mainnet.chain.robinhood.com')) return 'public-rpc';
   if (u.includes('quiknode') || u.includes('quicknode')) return fallback.startsWith('wss') ? 'quicknode-wss' : 'quicknode-http';
@@ -86,12 +89,13 @@ function roleSuffix(i) {
 }
 
 export function listHttpEndpoints() {
+  // Prefer dRPC (TERTIARY slot) while Alchemy is quota-limited; public RPC stays last-resort.
   const raw = [
+    envUrl('RPC_HTTP_TERTIARY'),
     envUrl('RPC_HTTP_PRIMARY'),
     alchemyHttpFromEnv(),
     envUrl('RPC_URL'),
     envUrl('RPC_HTTP_SECONDARY'),
-    envUrl('RPC_HTTP_TERTIARY'),
     PUBLIC_HTTP,
   ].filter((u) => u && u.startsWith('http'));
   const unique = uniqueUrls(raw.map((url) => ({ url, label: labelFor(url, 'http') })));
@@ -105,9 +109,10 @@ export function listHttpEndpoints() {
 }
 
 export function listWssEndpoints() {
+  // Prefer dRPC WSS (SECONDARY slot) over Alchemy while Alchemy newHeads are unreliable.
   const items = [
-    { url: alchemyWssFromEnv(), label: 'wss-primary' },
     { url: envUrl('RPC_WSS_SECONDARY'), label: 'wss-secondary' },
+    { url: alchemyWssFromEnv(), label: 'wss-primary' },
     { url: envUrl('RPC_WSS_TERTIARY'), label: 'wss-tertiary' },
   ].filter((e) => e.url && e.url.startsWith('ws') && !e.url.includes('feed.mainnet.chain.robinhood.com'));
   return uniqueUrls(items).map((e, i) => ({
@@ -241,6 +246,48 @@ export class HttpRpcPool {
       }
     }
     throw lastErr || new Error('no_http_provider');
+  }
+
+  /**
+   * Fire eth_sendRawTransaction at every ready HTTP at once. First hash wins.
+   * Same nonce — duplicates come back "already known".
+   * @param {string} raw signed tx hex
+   * @returns {Promise<{ hash: string, label: string }>}
+   */
+  async sendRawRace(raw) {
+    const hex = raw.startsWith('0x') ? raw : ('0x' + raw);
+    const now = this._now();
+    const targets = this.endpoints.filter((e) => e.cooldownUntil <= now);
+    const list = targets.length ? targets : [...this.endpoints];
+    return await new Promise((resolve, reject) => {
+      let left = list.length;
+      let lastErr = new Error('no_http_provider');
+      if (!list.length) return reject(lastErr);
+      for (const ep of list) {
+        const t0 = this._now();
+        const send = this._sendImpl
+          ? this._sendImpl(ep, 'eth_sendRawTransaction', [hex])
+          : ep._provider.send('eth_sendRawTransaction', [hex]);
+        withTimeout(send, requestTimeoutMs()).then((hash) => {
+          ep.consecutiveFailures = 0;
+          ep.healthy = true;
+          ep.lastSuccessAt = this._now();
+          ep.latencyMs = this._now() - t0;
+          this.activeLabel = ep.label;
+          resolve({ hash, label: ep.label });
+        }).catch((e) => {
+          const msg = String(e?.shortMessage || e?.message || e);
+          if (/already known|known transaction/i.test(msg)) {
+            resolve({ hash: null, label: ep.label, alreadyKnown: true, error: msg });
+            return;
+          }
+          this._fail(ep, e);
+          lastErr = e;
+          left -= 1;
+          if (left <= 0) reject(lastErr);
+        });
+      }
+    });
   }
 }
 

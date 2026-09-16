@@ -22,7 +22,7 @@
   }
   /* --- window chrome --- */
   .window{
-    width:520px; max-width:100%;
+    width:560px; max-width:100%;
     background:var(--face);
     border:2px solid;
     border-color:var(--white) var(--dark) var(--dark) var(--white);
@@ -50,11 +50,18 @@
     margin:0 0 10px; padding:8px 10px 10px;
   }
   legend{padding:0 4px; font-weight:bold;}
-  .row{display:flex; justify-content:space-between; padding:2px 0; gap:8px;}
-  .row .k{color:#000;}
-  .row .v{font-weight:bold; text-align:right;}
+  .row{display:flex; justify-content:space-between; align-items:baseline; padding:2px 0; gap:8px;}
+  .row .k{color:#000; flex:0 1 auto;}
+  .row .v{font-weight:bold; text-align:right; max-width:68%; overflow-wrap:anywhere;}
   .v.good{color:var(--green);} .v.bad{color:var(--red);} .v.warn{color:#806000;}
   .mono{font-family:"Courier New",monospace;}
+  .copyrow{display:flex; gap:6px; align-items:center; margin:2px 0 6px;}
+  .copyrow .txt{flex:1; min-width:0;}
+  .copyrow button.b{min-width:56px; padding:4px 8px;}
+  details.more{margin-top:8px;}
+  details.more summary{cursor:pointer; font-weight:bold; user-select:none;}
+  .morebody{margin:6px 0 0; line-height:1.35; word-break:break-word;}
+  #nextstep{font-weight:bold; margin:8px 0 4px;}
   /* --- sunken panel (readouts / log) --- */
   .sunken{
     background:var(--white);
@@ -101,6 +108,8 @@
     border:2px solid; border-color:var(--gray) var(--white) var(--white) var(--gray); background:var(--white);}
   .txtsm{width:70px; padding:2px 4px; font-family:"Courier New",monospace;
     border:2px solid; border-color:var(--gray) var(--white) var(--white) var(--gray); background:var(--white);}
+  select.txtsm{width:64px; height:22px;}
+  .qtybox{display:flex; align-items:center; gap:8px; justify-content:flex-end;}
   .lbl{display:block; margin:4px 0 2px; font-weight:bold;}
   /* --- tab strip (Win95-style) --- */
   .tabbar{
@@ -139,17 +148,21 @@
       <div id="tab-mint" class="tabpanel active">
 
       <fieldset>
-        <legend>Load contract</legend>
-        <div class="row"><span class="k">Contract address</span></div>
-        <input id="addr" class="txt" placeholder="0x... collection contract" />
-        <div class="row" style="margin-top:6px;"><span class="k">Known mint tx hash (optional, helps detect)</span></div>
-        <input id="txh" class="txt" placeholder="0x... a tx where someone minted this" />
+        <legend>Load collection</legend>
+        <div class="row"><span class="k">OpenSea URL or collection mint address</span></div>
+        <input id="addr" class="txt" placeholder="https://opensea.io/collection/…  or  0x… NFT contract" />
+        <div class="row" style="margin-top:6px;"><span class="k">Mint tx hash (optional — only if Find cannot see the method)</span></div>
+        <input id="txh" class="txt" placeholder="0x… a tx where someone minted this" />
         <div class="btns" style="margin-top:6px;">
-          <button class="b" id="detect">Detect from tx</button>
+          <button class="b primary" id="detect">Find mint method</button>
           <span id="detectmsg" class="note" style="margin:0;align-self:center;"></span>
         </div>
+        <div class="row" style="margin-top:8px;">
+          <span class="k">Wait for public (skip team / allowlist / site mint)</span>
+          <span class="v"><input type="checkbox" id="waitpub" checked /></span>
+        </div>
         <hr class="hr">
-        <div class="row"><span class="k">Or enter the mint function yourself</span></div>
+        <div class="row"><span class="k">Fallback: type the function (only if Find failed)</span></div>
         <input id="sig" class="txt" placeholder="e.g. mint(uint256)  or  mintTo(address,uint256)" />
         <div class="btns" style="margin-top:6px;">
           <button class="b" id="usesig">Use this function</button>
@@ -157,29 +170,42 @@
         </div>
         <div class="row" style="margin-top:6px;"><span class="k">Active mode</span><span class="v" id="mode">—</span></div>
         <div class="row"><span class="k">Detected pattern</span><span class="v" id="pattern">—</span></div>
-        <div class="row"><span class="k">Quantity</span><span class="v"><input id="qty" class="txtsm" value="1"/></span></div>
+        <div class="row">
+          <span class="k">How many to mint</span>
+          <span class="v qtybox">
+            <select id="qty" class="txtsm" title="Pick 1 up to the on-chain wallet cap">
+              <option value="1">1</option>
+            </select>
+            <span id="qtycap">max allowed —</span>
+          </span>
+        </div>
         <div class="row" id="pricerow" style="display:none;"><span class="k">Price/token ETH (manual patterns only)</span><span class="v"><input id="priceman" class="txtsm" value="0"/></span></div>
       </fieldset>
 
       <fieldset>
         <legend>Cost &amp; limits</legend>
-        <div class="row"><span class="k">Max gas spend (USD)</span><span class="v"><input id="gasusd" class="txtsm" value="15"/></span></div>
         <div class="row"><span class="k">Price / token</span><span class="v" id="priceshown">—</span></div>
+        <div class="row"><span class="k">Max / wallet</span><span class="v" id="maxwallet">—</span></div>
         <div class="row"><span class="k">Mint cost (price × qty)</span><span class="v" id="mintcost">—</span></div>
-        <div class="row"><span class="k">Est. worst-case total</span><span class="v" id="totalcost">—</span></div>
-        <div class="btns" style="margin-top:6px;">
-          <button class="b" id="applylimits">Apply</button>
-          <span id="gasmsg" class="note" style="margin:0;align-self:center;"></span>
-          <span class="note" style="margin:0;align-self:center;">Gas cap = max USD spend on gas (not priority on RH chain).</span>
-        </div>
+        <div class="row"><span class="k">Need in wallet</span><span class="v" id="needeth">—</span></div>
+        <div id="balwarn" class="note" style="display:none;color:#800;font-weight:bold;margin-top:6px;"></div>
       </fieldset>
 
       <fieldset>
         <legend>Connection</legend>
         <div class="row"><span class="k">Network</span><span class="v" id="net">…</span></div>
-        <div class="row"><span class="k">Wallet</span><span class="v mono" id="wallet">…</span></div>
-        <div class="row"><span class="k">Balance</span><span class="v" id="bal">…</span></div>
+        <div class="row"><span class="k">Send ETH to this wallet</span></div>
+        <div class="copyrow">
+          <input id="walletfull" class="txt" readonly spellcheck="false" placeholder="loading wallet…" />
+          <button type="button" class="b" id="copywal">Copy</button>
+        </div>
+        <div class="row"><span class="k">Wallet balance</span><span class="v" id="bal">…</span></div>
+        <div class="row"><span class="k">Can afford this mint</span><span class="v" id="canpay">—</span></div>
         <div class="row"><span class="k">Private key loaded</span><span class="v" id="haskey">…</span></div>
+        <div class="row"><span class="k">RPC HTTP</span><span class="v" id="rpchttp">…</span></div>
+        <div class="row"><span class="k">RPC WSS</span><span class="v" id="rpcwss">…</span></div>
+        <div class="row"><span class="k">Chain vs this PC</span><span class="v" id="clockskew">…</span></div>
+        <span id="copymsg" class="note" style="margin:0;"></span>
       </fieldset>
 
       <fieldset>
@@ -188,10 +214,19 @@
         <div class="row"><span class="k">Minted so far</span><span class="v" id="minted">—</span></div>
         <div class="row"><span class="k">Max supply</span><span class="v" id="maxsup">—</span></div>
         <div class="row"><span class="k">You minted</span><span class="v" id="youminted">—</span></div>
-        <div class="row"><span class="k">Allowlist-gated</span><span class="v" id="gated">—</span></div>
-        <div id="notes" class="note" style="margin-top:4px;"></div>
+        <div class="row"><span class="k">Allowlist / site-only</span><span class="v" id="gated">—</span></div>
+        <div class="row"><span class="k">Public opens</span><span class="v" id="opensat">—</span></div>
+        <div class="row"><span class="k">Public ends</span><span class="v" id="endsat">—</span></div>
+        <div class="row"><span class="k">Found method</span><span class="v" id="methodlink">—</span></div>
+        <details class="more" id="morebox">
+          <summary>More details (click to open)</summary>
+          <div class="row" style="margin-top:6px;"><span class="k">Phase clock</span><span class="v" id="pubphase">—</span></div>
+          <div id="notes" class="note morebody"></div>
+          <div class="note" id="logpath">Logs: rh-minter/logs/ (mint.log + mint.jsonl).</div>
+        </details>
       </fieldset>
 
+      <p class="note" id="nextstep">After Find: pick how many, fund the wallet, then hit MINT. MINT waits for public and sends. Dry run only tests — it does not go live.</p>
       <div class="btns">
         <button class="b" id="refresh">Refresh</button>
         <button class="b" id="dryrun">Dry run</button>
@@ -208,11 +243,7 @@
         <div class="cell" id="txcell">tx: —</div>
       </div>
 
-      <p class="note">
-        Ordering on Robinhood Chain is first-come-first-served — gas does not buy priority.
-        Run this near the Ohio sequencer for lowest latency. Your key stays in .env on this
-        machine and never reaches the browser.
-      </p>
+      <p class="note">RH chain is first-come-first-served. Gas does not buy priority. Key stays in .env on this machine.</p>
 
       </div><!-- /tab-mint -->
 
@@ -318,9 +349,9 @@ const $ = id => document.getElementById(id);
 const setV = (id,val,cls)=>{const el=$(id); if(!el)return; el.textContent=val; el.className='v'+(cls?(' '+cls):'');};
 const TOKEN = new URLSearchParams(location.search).get('token')||'';
 const wt = u => TOKEN ? (u+(u.includes('?')?'&':'?')+'token='+encodeURIComponent(TOKEN)) : u;
-// Don't let the 4s poll stomp gas/qty while the user is editing.
-let gasDirty = false;
+// Don't let the 4s poll stomp qty while the user is editing.
 let qtyDirty = false;
+let lastPatternId = '';
 async function getJSON(u,opt){const r=await fetch(wt(u),opt);return r.json();}
 async function post(u,obj){return getJSON(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj||{})});}
 
@@ -348,17 +379,32 @@ showTab(activeTab);
 
 async function detect(){
   const address=$('addr').value.trim(), txHash=$('txh').value.trim();
-  if(!address && !txHash){ $('detectmsg').textContent='Enter an address or a mint tx hash.'; return; }
-  $('detectmsg').textContent='Detecting…'; setButtons(false);
-  const r=await post('/api/detect',{address,txHash});
-  if(r.patternId){
-    $('detectmsg').textContent='Loaded ('+r.via+').';
-    setV('pattern', r.label||r.patternId,'good');
+  if(!address && !txHash){ $('detectmsg').textContent='Paste an OpenSea URL or collection 0x.'; return; }
+  $('detectmsg').textContent='Finding mint method…'; setButtons(false);
+  const r=await post('/api/detect',{address, txHash, input:address});
+  if(r.patternId || r.manualSig){
+    const how = r.method || r.label || r.patternId;
+    let msg = 'Found '+how+' via '+(r.via||'?')+'.';
+    setV('pattern', r.label||r.manualSig||r.patternId,'good');
     if(r.address) $('addr').value=r.address;
-    const manual = r.patternId!=='thirdweb-drop' && r.patternId!=='seadrop';
+    if(r.manualSig) $('sig').value=r.manualSig;
+    // Rebuild 1..max choices; default to remaining (usually the cap) so you can step down.
+    fillQtyChoices(r.maxWallet || r.qty || r.remaining, r.remaining != null ? r.remaining : r.qty, true);
+    if (r.patternId) lastPatternId = r.patternId;
+    const manual = !!(r.manualSig) || (r.patternId!=='thirdweb-drop' && r.patternId!=='seadrop');
     $('pricerow').style.display = manual?'flex':'none';
-    await post('/api/session',{ useManual:false });
+    await post('/api/session',{
+      useManual: !!r.manualSig,
+      manualSig: r.manualSig||'',
+      address: r.address||address,
+      qty: $('qty').value||'1',
+      patternId: r.patternId || lastPatternId || undefined,
+      waitPublic: $('waitpub')?$('waitpub').checked:true,
+    });
     await syncSession();
+    if (r.opensAt) msg += ' Opens '+fmtWhen(r.opensAt)+'.';
+    msg += ' Hit MINT to arm.';
+    $('detectmsg').textContent = msg;
   } else {
     $('detectmsg').textContent = r.error||'Could not detect.';
     setV('pattern','not identified','bad');
@@ -384,22 +430,95 @@ async function useSig(){
 }
 
 async function syncSession(){
-  await post('/api/session',{ address:$('addr').value.trim(), qty:$('qty').value||'1',
-    priceEth:$('priceman')?$('priceman').value:'0', maxGasUsd:$('gasusd')?$('gasusd').value:'15' });
+  const body={ address:$('addr').value.trim(), qty:$('qty').value||'1',
+    priceEth:$('priceman')?$('priceman').value:'0',
+    waitPublic: $('waitpub')?$('waitpub').checked:true };
+  if (lastPatternId) body.patternId = lastPatternId;
+  await post('/api/session', body);
 }
 
+function escapeHtml(s){
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function fmtWhen(unix){
+  if (unix==null || unix===0) return null;
+  const d = new Date(Number(unix)*1000);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleString(undefined, { weekday:'short', year:'numeric', month:'short', day:'numeric', hour:'numeric', minute:'2-digit', timeZoneName:'short' });
+}
 function fmtSec(s){ if(s==null)return'—'; const n=s<0; s=Math.abs(s);
   const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),x=s%60;
   const str=(h?h+'h ':'')+(m?m+'m ':'')+x+'s'; return n?('was '+str+' ago'):('in '+str); }
+
+/**
+ * Fill the qty dropdown with 1..allowed. forceSelect defaults to the remaining cap.
+ * preferred is the last saved session qty so a refresh does not snap back to 1.
+ * @param {number|string|null} maxWallet
+ * @param {number|string|null} remaining
+ * @param {boolean} [forceSelect]
+ * @param {number|string|null} [preferred]
+ */
+function fillQtyChoices(maxWallet, remaining, forceSelect, preferred){
+  const sel = $('qty');
+  if (!sel) return;
+  const cap = Math.max(1, Number(maxWallet) || Number(remaining) || 1);
+  const left = Math.max(1, Number(remaining) || cap);
+  const allowed = Math.min(cap, left);
+  const prev = Number(sel.value) || 0;
+  const want = Number(preferred) || 0;
+  if (sel.options.length !== allowed || Number(sel.options[sel.options.length-1].value) !== allowed) {
+    sel.innerHTML = '';
+    for (let i = 1; i <= allowed; i++) {
+      const o = document.createElement('option');
+      o.value = String(i);
+      o.textContent = String(i);
+      sel.appendChild(o);
+    }
+  }
+  let pick = allowed;
+  if (forceSelect) pick = allowed;
+  else if (qtyDirty && prev >= 1 && prev <= allowed) pick = prev;
+  else if (want >= 1 && want <= allowed) pick = want;
+  else if (prev >= 1 && prev <= allowed) pick = prev;
+  if (forceSelect || document.activeElement !== sel) sel.value = String(pick);
+  if (forceSelect) qtyDirty = false;
+  const capEl = $('qtycap');
+  if (capEl) {
+    capEl.textContent = allowed < cap
+      ? ('max allowed '+cap+' — '+allowed+' left')
+      : ('max allowed '+cap);
+    capEl.className = 'v good';
+  }
+}
 
 async function refresh(){
   try{
     const s=await getJSON('/api/status');
     setV('net', s.connected?('chainId '+s.chainId):'DISCONNECTED', s.connected?'good':'bad');
-    setV('wallet', s.wallet?(s.wallet.slice(0,6)+'…'+s.wallet.slice(-4)):'—');
-    setV('bal', s.balanceEth!=null?Number(s.balanceEth).toFixed(5)+' ETH':'—');
+    const wal = $('walletfull');
+    if (wal && document.activeElement !== wal) wal.value = s.wallet || '';
+    setV('bal', s.balanceEth!=null ? (Number(s.balanceEth).toFixed(6)+' ETH') : '—',
+         s.balanceOk===false?'bad':(s.balanceOk?'good':''));
     setV('haskey', s.hasKey?'Yes':'NO — set PRIVATE_KEY', s.hasKey?'good':'bad');
+    const rh = s.rpcHealth;
+    if (rh) {
+      setV('rpchttp', rh.httpOk+'/'+rh.httpTotal+' ok', rh.httpOk>0?'good':'bad');
+      setV('rpcwss', (rh.wssTotal? (rh.wssOk+'/'+rh.wssTotal+' ok') : 'not configured'),
+           rh.wssTotal===0?'':(rh.wssOk>0?'good':'bad'));
+    }
+    setV('canpay', s.balanceOk==null?'—':(s.balanceOk?'Yes':'NO — fund wallet'), s.balanceOk?'good':'bad');
+    const warn = $('balwarn');
+    if (warn) {
+      if (s.balanceOk === false) {
+        warn.style.display = 'block';
+        warn.textContent = 'Not enough ETH. Have '+(s.balanceEth||'?')+' — need '+(s.needEth||'?')+' (mint + tiny gas). Short '+(s.balanceShortEth||'?')+' ETH. Do not hit MINT.';
+      } else {
+        warn.style.display = 'none';
+        warn.textContent = '';
+      }
+    }
     setV('pattern', s.patternLabel||'—', s.patternLabel?'good':'');
+    if (s.patternId) lastPatternId = s.patternId;
     setV('mode', s.mode==='manual'?'MANUAL signature':(s.mode?'auto pattern':'—'), s.mode?'good':'');
     setV('loadedaddr', s.address?(s.address.slice(0,10)+'…'):'—');
     const mintedN = s.minted!=null ? Number(s.minted) : null;
@@ -415,18 +534,58 @@ async function refresh(){
     const shownPrice = s.onchainPriceEth!=null ? (Number(s.onchainPriceEth)+' ETH (on-chain)')
                       : (s.mode==='manual' ? (Number(s.priceEth||0)+' ETH (yours)') : '—');
     setV('priceshown', shownPrice);
-    const qtyN = Number(s.qty||1);
+    const maxW = s.maxWallet!=null ? Number(s.maxWallet) : null;
+    const left = s.remaining!=null ? Number(s.remaining) : maxW;
+    setV('maxwallet', maxW!=null ? (maxW + (left!=null && left!==maxW ? ' — '+left+' left this wallet' : ' per wallet')) : '—');
+    fillQtyChoices(maxW, left, false, s.qty);
+    const qtyN = Number($('qty')?.value || s.qty || 1);
     const perToken = s.onchainPriceEth!=null ? Number(s.onchainPriceEth) : Number(s.priceEth||0);
     const mintCost = perToken*qtyN;
     setV('mintcost', s.valueEth!=null ? (Number(s.valueEth)+' ETH') : (mintCost+' ETH'));
-    // worst-case total = mint cost + gas cap (in ETH, approx via ETH_USD unknown here -> show both)
-    setV('totalcost', (s.valueEth!=null?Number(s.valueEth):mintCost)+' ETH mint + up to $'+(s.maxGasUsd||'?')+' gas');
-    if($('gasusd') && !gasDirty && document.activeElement!==$('gasusd') && s.maxGasUsd!=null) $('gasusd').value=s.maxGasUsd;
-    if($('qty') && !qtyDirty && document.activeElement!==$('qty') && s.qty!=null) $('qty').value=s.qty;
-    setV('gated', s.gated==null?'—':(s.gated?'YES — needs proof':'NO — public'),
-         s.gated===true?'bad':(s.gated===false?'good':''));
-    $('notes').innerHTML = (s.notes||[]).map(n=>'• '+n).join('<br>') +
-      (s.buildError?('<br>⚠ '+s.buildError):'') + (s.error?('<br>'+s.error):'');
+    setV('needeth', s.needEth!=null ? (Number(s.needEth)+' ETH (mint + gas pad)') : '—',
+         s.balanceOk===false?'bad':'');
+    setV('gated', s.gated==null?'—':(s.gated||s.siteOnly?'YES — site/allowlist':'NO — public'),
+         (s.gated||s.siteOnly)?'bad':(s.gated===false?'good':''));
+    const openTxt = fmtWhen(s.opensAt);
+    const endTxt = fmtWhen(s.endsAt);
+    // Countdown uses sequencer time, not this PC (Windows can be seconds off).
+    const skewMs = Number(s.chainSkewMs || 0);
+    const nowSec = Math.floor((Date.now() + skewMs) / 1000);
+    const skewAbs = Math.abs(skewMs);
+    const skewTxt = !s.chainTs ? '—'
+      : ((skewMs >= 0
+        ? ('chain is ' + (skewAbs/1000).toFixed(2) + 's ahead of this PC')
+        : ('this PC is ' + (skewAbs/1000).toFixed(2) + 's ahead of chain'))
+        + (s.chainClockSource === 'wss' ? ' (sequencer WSS)' : (s.chainClockSource === 'http' ? ' (HTTP sample)' : '')));
+    setV('clockskew', skewTxt, skewAbs >= 1000 ? 'warn' : (s.chainTs ? 'good' : ''));
+    setV('opensat', openTxt ? (openTxt + (s.opensAt>nowSec ? ' ('+fmtSec(s.opensAt-nowSec)+')' : '')) : '—',
+         s.publicPhase?.open?'good':'');
+    setV('endsat', endTxt || '—');
+    setV('pubphase', s.publicPhase?.detail || '—',
+         s.publicPhase?.open?'good':(s.publicPhase?.siteOnly?'warn':''));
+    const methodEl = $('methodlink');
+    if (methodEl) {
+      if (s.methodUrl) {
+        const label = escapeHtml((s.methodSig||'mintPublic').split('(')[0]);
+        methodEl.innerHTML = '<a href="'+escapeHtml(s.methodUrl)+'" target="_blank" rel="noreferrer">'+label+'</a>';
+        methodEl.className = 'v good';
+      } else {
+        methodEl.textContent = '—';
+        methodEl.className = 'v';
+      }
+    }
+    if($('waitpub') && document.activeElement!==$('waitpub') && s.waitPublic!=null) $('waitpub').checked=!!s.waitPublic;
+    const notesEl = $('notes');
+    if (notesEl) {
+      notesEl.innerHTML = (s.notes||[]).map(n=>'• '+escapeHtml(n)).join('<br>') +
+        (s.buildError?('<br>⚠ '+escapeHtml(s.buildError)):'') + (s.error?('<br>'+escapeHtml(s.error)):'');
+    }
+    const step = $('nextstep');
+    if (step) {
+      if (s.balanceOk === false) step.textContent = 'Fund the wallet first (Copy address above). Then hit MINT — it waits for public and sends. Dry run only tests.';
+      else if (s.publicPhase && s.publicPhase.open === false) step.textContent = 'Method found. Hit MINT to arm — it waits until public opens, then sends. Dry run only tests.';
+      else step.textContent = 'Ready. Hit MINT to go live. Dry run only tests.';
+    }
   }catch(e){ appendLog('refresh failed: '+e.message); }
 }
 
@@ -443,19 +602,27 @@ function startPolling(){ if(poll)return;
 function appendLog(m){ $('log').textContent+='\n'+m; $('log').scrollTop=$('log').scrollHeight; }
 function setButtons(on){ ['detect','refresh','dryrun','mint'].forEach(id=>{const e=$(id); if(e)e.disabled=!on;}); }
 
+$('copywal').onclick=async()=>{
+  const addr = ($('walletfull')&&$('walletfull').value)||'';
+  const msg = $('copymsg');
+  if (!addr) { if(msg) msg.textContent='No wallet loaded.'; return; }
+  try {
+    await navigator.clipboard.writeText(addr);
+    if (msg) msg.textContent='Copied — send ETH to that address.';
+  } catch {
+    $('walletfull').select();
+    document.execCommand('copy');
+    if (msg) msg.textContent='Copied — send ETH to that address.';
+  }
+};
+if ($('walletfull')) $('walletfull').onclick=()=>$('walletfull').select();
 $('detect').onclick=detect;
 $('usesig').onclick=useSig;
-$('applylimits').onclick=async()=>{
-  await syncSession();
-  gasDirty=false; qtyDirty=false;
-  $('gasmsg').textContent='Saved gas cap $'+($('gasusd').value||'?');
-  refresh();
-};
-$('refresh').onclick=async()=>{ await syncSession(); gasDirty=false; qtyDirty=false; refresh(); };
+$('refresh').onclick=async()=>{ await syncSession(); qtyDirty=false; refresh(); };
 $('qty').oninput=()=>{ qtyDirty=true; };
-$('qty').onchange=syncSession;
+$('qty').onchange=async()=>{ qtyDirty=true; await syncSession(); refresh(); };
+if($('waitpub')) $('waitpub').onchange=syncSession;
 if($('priceman')) $('priceman').onchange=syncSession;
-if($('gasusd')) $('gasusd').oninput=()=>{ gasDirty=true; $('gasmsg').textContent=''; };
 $('dryrun').onclick=async()=>{ await syncSession(); setButtons(false); $('log').textContent='Starting dry run…'; await post('/api/dryrun'); startPolling(); };
 $('mint').onclick=async()=>{ if(!confirm('Send a REAL mint transaction?\nThis spends ETH from the wallet in .env. Continue?'))return;
   await syncSession(); setButtons(false); $('log').textContent='Arming minter…'; await post('/api/mint'); startPolling(); };
