@@ -1,3 +1,5 @@
+import {runSubblocks} from './subblocks.js';
+import {startMetrics,count,gauge} from './metrics.js';
 import {WebSocket} from 'ws';
 import {performance} from 'node:perf_hooks';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -51,4 +53,6 @@ function connect(){
 }
 log('startup',{rpcHost:new URL(rpc).hostname,wssConfigured:Boolean(wss),contract:contract||null,interval});
 connect();
+runSubblocks();
+startMetrics();
 while(true){await poll();await sleep(interval);}
