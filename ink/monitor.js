@@ -1,3 +1,4 @@
+import {record,initStore} from './telemetry.js';
 import {runSubblocks} from './subblocks.js';
 import {startMetrics,count,gauge} from './metrics.js';
 import {WebSocket} from 'ws';
@@ -8,7 +9,7 @@ const wss=process.env.INK_WSS_URL||'';
 const interval=Math.max(1000,Number(process.env.MONITOR_INTERVAL_MS||5000));
 const contract=(process.env.INK_NFT_CONTRACT||'').toLowerCase();
 let seq=0,head=null,wsHead=null,connected=false,lastMessage=0;
-const log=(type,data={})=>console.log(JSON.stringify({v:1,seq:++seq,at:new Date().toISOString(),monoMs:Math.round(performance.now()),type,...data}));
+const log=(type,data={})=>record(type,{seq:++seq,...data});
 async function request(method,params=[]){
  const start=performance.now(),ctrl=new AbortController();
  const timeout=setTimeout(()=>ctrl.abort(),4000);
@@ -52,6 +53,7 @@ function connect(){
  process.once('SIGTERM',()=>{alive=false;log('shutdown');process.exit(0);});
 }
 log('startup',{rpcHost:new URL(rpc).hostname,wssConfigured:Boolean(wss),contract:contract||null,interval});
+await initStore();
 connect();
 runSubblocks();
 startMetrics();
