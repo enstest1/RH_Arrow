@@ -1,0 +1,6 @@
+global:
+  scrape_interval: 5s
+scrape_configs:
+  - job_name: ink-monitor
+    static_configs:
+      - targets: ['ink-nft-monitor.railway.internal:9090']
