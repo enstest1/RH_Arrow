@@ -1,7 +1,8 @@
+import {record} from './telemetry.js';
 import {WebSocket} from 'ws';
 import {performance} from 'node:perf_hooks';
 const endpoint=process.env.INK_SUBBLOCKS_URL||'wss://subblocks.inkonchain.com/ws';
-const emit=(type,extra={})=>console.log(JSON.stringify({v:1,source:'ink-subblocks',at:new Date().toISOString(),monoMs:Math.round(performance.now()),type,...extra}));
+const emit=(type,extra={})=>record(type,extra,'ink-subblocks');
 let running=true;
 export function runSubblocks(){
  let retry=1000,prev=null,last=0,connectionId=0;
