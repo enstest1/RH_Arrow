@@ -1,0 +1,23 @@
+name: Ink telemetry checks
+on:
+  push:
+    branches: [feature/ink-nft-only]
+    paths: ['ink/**', 'Dockerfile', '.github/workflows/ink-telemetry-tests.yml']
+  pull_request:
+    paths: ['ink/**', 'Dockerfile']
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci
+      - run: npm install --no-save pg@8 ws@8
+      - run: |
+          node --check ink/monitor.js
+          node --check ink/subblocks.js
+          node --check ink/telemetry.js
+          node --check ink/metrics.js
+          node --test ink/monitor.test.js
