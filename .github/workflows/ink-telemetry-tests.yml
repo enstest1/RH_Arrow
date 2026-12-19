@@ -21,3 +21,6 @@ jobs:
           node --check ink/telemetry.js
           node --check ink/metrics.js
           node --test ink/monitor.test.js
+
+      - run: node --test ink/reconciliation.test.js
+      - run: node ink/signing-benchmark.js
