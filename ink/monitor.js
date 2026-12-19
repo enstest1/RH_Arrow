@@ -1,3 +1,4 @@
+import {startReconciliation} from './live-reconciliation.js';
 import {record,initStore} from './telemetry.js';
 import {runSubblocks} from './subblocks.js';
 import {startMetrics,count,gauge} from './metrics.js';
@@ -56,5 +57,6 @@ log('startup',{rpcHost:new URL(rpc).hostname,wssConfigured:Boolean(wss),contract
 await initStore();
 connect();
 runSubblocks();
+startReconciliation();
 startMetrics();
 while(true){await poll();await sleep(interval);}
