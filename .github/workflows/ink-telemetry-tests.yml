@@ -26,3 +26,5 @@ jobs:
       - run: node ink/signing-benchmark.js
 
       - run: node --test ink/pipeline-replay.test.js
+
+      - run: node --test ink/execution-policy.test.js
