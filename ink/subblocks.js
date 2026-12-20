@@ -1,3 +1,4 @@
+import {keccak256} from 'ethers';
 import {ingestTransactions} from './live-reconciliation.js';
 import {record} from './telemetry.js';
 import {WebSocket} from 'ws';
@@ -32,6 +33,11 @@ export function runSubblocks(){
     if(gap)emit('subblocks_gap',{payloadId,previousIndex:prev.index,index});
     const base=p.base??null;
     emit('subblocks_fragment',{connectionId:id,payloadId,index,bytes,interArrivalMs:prev?Date.now()-prev.at:null,newPayload:Boolean(reset),gap:Boolean(gap),hasBase:Boolean(base),diffKeys:diff&&typeof diff==='object'?Object.keys(diff).slice(0,24):[],txCount:Array.isArray(diff?.transactions)?diff.transactions.length:null});
+    const observedAt=Date.now();
+    for(const rawTx of (Array.isArray(diff?.transactions)?diff.transactions:[])){
+     if(typeof rawTx!=='string'||!/^0x(?:[0-9a-fA-F]{2})+$/.test(rawTx))continue;
+     try{emit('subblock_tx_observed',{hash:keccak256(rawTx),payloadId,index,observedAt});}catch{}
+    }
     ingestTransactions(diff?.transactions,payloadId,index);
     prev={payloadId,index,at:Date.now()};
    }catch(e){emit('subblocks_decode_error',{connectionId:id,error:String(e.message),bytes:raw.length});}
