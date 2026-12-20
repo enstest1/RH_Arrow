@@ -12,7 +12,9 @@ async function scan(){
  await pool.query('CREATE TABLE IF NOT EXISTS ink_nft_mints (block_number bigint, block_hash text, tx_hash text, log_index integer, contract text, token_id text, recipient text, observed_at timestamptz default now(), primary key(block_hash,log_index))');
  const head=Number(BigInt(await call('eth_blockNumber')));
  await pool.query("INSERT INTO ink_nft_scan_cursor VALUES ('erc721', $1) ON CONFLICT DO NOTHING",[Math.max(0,head-3600)]);
+ let lastReport=0;
  while(true){try{
+ if(Date.now()-lastReport>60000){const stats=await pool.query(`SELECT contract,count(*)::int AS mints,count(DISTINCT tx_hash)::int AS transactions FROM ink_nft_mints WHERE observed_at>now()-interval '15 minutes' GROUP BY contract ORDER BY mints DESC LIMIT 20`);console.log(JSON.stringify({type:'nft_collection_activity',window:'15m observation time',collections:stats.rows}));lastReport=Date.now();}
  const tip=Number(BigInt(await call('eth_blockNumber')))-20;
  const from=Number((await pool.query("SELECT next_block FROM ink_nft_scan_cursor WHERE name='erc721'")).rows[0].next_block);
  if(from>tip){await sleep(5000);continue;}
