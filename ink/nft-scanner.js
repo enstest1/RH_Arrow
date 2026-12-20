@@ -36,7 +36,11 @@ async function scan(){
  await pool.query('INSERT INTO ink_nft_abi_discovery(contract,abi,verified) VALUES($1,$2,$3) ON CONFLICT(contract) DO UPDATE SET abi=excluded.abi,verified=excluded.verified,checked_at=now()',[contract,verified?JSON.stringify(j.abi):null,verified]);
  const state=verified?j.abi.filter(x=>x.type==='function'&&['view','pure'].includes(x.stateMutability)&&x.outputs?.length===1&&x.outputs[0].type==='bool'&&/mint|sale|public/i.test(x.name)).map(x=>x.name):[];
  const mint=verified?j.abi.filter(x=>x.type==='function'&&['payable','nonpayable'].includes(x.stateMutability)&&/mint/i.test(x.name)).map(x=>x.name):[];
- if(verified&&state.length&&mint.length)await pool.query('INSERT INTO ink_nft_target_review(contract,state_methods,mint_methods) VALUES($1,$2,$3) ON CONFLICT(contract) DO UPDATE SET state_methods=excluded.state_methods,mint_methods=excluded.mint_methods,updated_at=now()',[contract,JSON.stringify(state),JSON.stringify(mint)]);
+ const liquidityLike=verified&&j.abi.some(x=>x.type==='function'&&/^(uniswapV3MintCallback|increaseLiquidity|decreaseLiquidity|positions)$/.test(x.name));
+ const safeState=verified?j.abi.filter(x=>x.type==='function'&&['view','pure'].includes(x.stateMutability)&&x.inputs?.length===0&&x.outputs?.length===1&&x.outputs[0].type==='bool'&&/^(publicSaleActive|publicMintActive|mintOpen|mintActive|saleActive|isMintOpen|isPublicSaleActive)$/i.test(x.name)).map(x=>x.name):[];
+ let erc721=false;
+ if(verified&&!liquidityLike&&safeState.length&&mint.length){try{const result=await call('eth_call',[{to:contract,data:'0x01ffc9a780ac58cd'+'0'.repeat(56)},'latest']);erc721=BigInt(result)===1n;}catch{}}
+ if(verified&&erc721&&!liquidityLike&&safeState.length&&mint.length)await pool.query('INSERT INTO ink_nft_target_review(contract,state_methods,mint_methods) VALUES($1,$2,$3) ON CONFLICT(contract) DO UPDATE SET state_methods=excluded.state_methods,mint_methods=excluded.mint_methods,updated_at=now()',[contract,JSON.stringify(safeState),JSON.stringify(mint)]);
  console.log(JSON.stringify({type:'nft_abi_discovery',contract,verified,stateCandidates:state,mintCandidates:mint}));
  }catch(e){console.log(JSON.stringify({type:'nft_abi_discovery_error',contract,error:e.message}));}}
  }
