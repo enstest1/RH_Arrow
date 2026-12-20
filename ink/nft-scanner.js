@@ -15,7 +15,22 @@ async function scan(){
  const head=Number(BigInt(await call('eth_blockNumber')));
  await pool.query("INSERT INTO ink_nft_scan_cursor VALUES ('erc721', $1) ON CONFLICT DO NOTHING",[Math.max(0,head-3600)]);
  await pool.query('CREATE TABLE IF NOT EXISTS ink_nft_observed_calls (tx_hash text primary key, contract text, selector text, block_number bigint, tx_index integer, status integer, gas_used numeric, effective_gas_price numeric, l1_fee numeric)');
- let lastReport=0,lastEnrich=0,lastCalls=0,lastAnalysis=0;
+ await pool.query('CREATE TABLE IF NOT EXISTS ink_nft_abi_discovery (contract text primary key, abi jsonb, checked_at timestamptz default now(), verified boolean not null)');
+ let lastReport=0,lastEnrich=0,lastCalls=0,lastAnalysis=0,lastDiscovery=0;
+ async function discoverAbis(){
+ const q=await pool.query(`SELECT lower(m.contract) AS contract,count(*) AS n FROM ink_nft_mints m LEFT JOIN ink_nft_abi_discovery a ON a.contract=lower(m.contract) WHERE a.contract IS NULL OR (NOT a.verified AND a.checked_at<now()-interval '1 day') GROUP BY lower(m.contract) ORDER BY n DESC LIMIT 3`);
+ for(const {contract} of q.rows){try{
+ const res=await fetch('https://explorer.inkonchain.com/api/v2/smart-contracts/'+contract,{signal:AbortSignal.timeout(5000)});
+ if(!res.ok&&res.status!==404)throw Error('explorer HTTP '+res.status);
+ const j=res.ok?await res.json():{};
+ const verified=j.is_verified===true&&Array.isArray(j.abi);
+ await pool.query('INSERT INTO ink_nft_abi_discovery(contract,abi,verified) VALUES($1,$2,$3) ON CONFLICT(contract) DO UPDATE SET abi=excluded.abi,verified=excluded.verified,checked_at=now()',[contract,verified?JSON.stringify(j.abi):null,verified]);
+ const state=verified?j.abi.filter(x=>x.type==='function'&&['view','pure'].includes(x.stateMutability)&&x.outputs?.length===1&&x.outputs[0].type==='bool'&&/mint|sale|public/i.test(x.name)).map(x=>x.name):[];
+ const mint=verified?j.abi.filter(x=>x.type==='function'&&['payable','nonpayable'].includes(x.stateMutability)&&/mint/i.test(x.name)).map(x=>x.name):[];
+ console.log(JSON.stringify({type:'nft_abi_discovery',contract,verified,stateCandidates:state,mintCandidates:mint}));
+ }catch(e){console.log(JSON.stringify({type:'nft_abi_discovery_error',contract,error:e.message}));}}
+ }
+
  async function analyze(){
  const q=await pool.query(`WITH recent AS (SELECT * FROM ink_nft_observed_calls WHERE block_number >= (SELECT coalesce(max(block_number),0)-3600 FROM ink_nft_observed_calls)), classified AS (
  SELECT c.*, EXISTS(SELECT 1 FROM ink_nft_mints m WHERE m.tx_hash=c.tx_hash AND lower(m.contract)=c.contract) AS minted FROM recent c
@@ -61,6 +76,7 @@ async function scan(){
  }
 
  while(true){try{
+ if(Date.now()-lastDiscovery>120000){lastDiscovery=Date.now();try{await discoverAbis();}catch(e){console.log(JSON.stringify({type:'nft_abi_discovery_error',error:e.message}));}}
  if(Date.now()-lastAnalysis>60000){lastAnalysis=Date.now();try{await analyze();}catch(e){console.log(JSON.stringify({type:'nft_analysis_error',error:e.message}));}}
  if(Date.now()-lastCalls>3000){lastCalls=Date.now();await observeCalls();}
  if(Date.now()-lastEnrich>15000){lastEnrich=Date.now();await enrich();}
