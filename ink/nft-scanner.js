@@ -22,6 +22,8 @@ async function scan(){
  async function launchReport(){
  const q=await pool.query(`WITH bins AS (SELECT lower(m.contract) AS contract,date_trunc('minute',b.block_time) AS minute,count(*)::int AS mints,count(DISTINCT m.tx_hash)::int AS txs FROM ink_nft_mints m JOIN ink_nft_block_times b ON b.block_number=m.block_number AND b.block_hash=m.block_hash WHERE b.block_time>now()-interval '1 hour' GROUP BY 1,2) SELECT contract,min(minute) AS first_observed_minute,max(minute) AS last_observed_minute,sum(mints)::int AS observed_mints,max(mints) AS peak_mints_per_minute,sum(txs)::int AS transactions FROM bins GROUP BY contract ORDER BY observed_mints DESC LIMIT 20`);
  console.log(JSON.stringify({type:'nft_launch_activity',scope:'covered blocks only; not verified launch or sellout',collections:q.rows}));
+ const timing=await pool.query(`WITH recent AS (SELECT DISTINCT tx_hash,block_number,block_hash FROM ink_nft_mints WHERE observed_at>now()-interval '15 minutes'), first_seen AS (SELECT payload->>'hash' AS hash,min(event_at) AS seen FROM ink_telemetry WHERE event_type='subblock_tx_observed' AND event_at>now()-interval '20 minutes' GROUP BY 1) SELECT count(*)::int AS eligible,count(s.hash)::int AS matched,avg(extract(epoch FROM (b.block_time-s.seen))*1000) AS mean_block_timestamp_minus_seen_ms FROM recent m JOIN ink_nft_block_times b ON b.block_number=m.block_number AND b.block_hash=m.block_hash LEFT JOIN first_seen s ON s.hash=m.tx_hash`);
+ console.log(JSON.stringify({type:'nft_subblock_correlation',scope:'block timestamp difference, not actual inclusion latency',...timing.rows[0]}));
  }
 
  async function discoverAbis(){
