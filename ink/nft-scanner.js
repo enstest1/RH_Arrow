@@ -37,15 +37,17 @@ async function scan(){
  const cursor=await pool.query("INSERT INTO ink_nft_scan_cursor VALUES ('calls',$1) ON CONFLICT DO NOTHING",[Math.max(0,head-100)]);
  const from=Number((await pool.query("SELECT next_block FROM ink_nft_scan_cursor WHERE name='calls'")).rows[0].next_block);
  if(from>head)return;
- const b=await call('eth_getBlockByNumber',[hex(from),true]);
+ for(let height=from;height<=Math.min(head,from+7);height++){
+ const b=await call('eth_getBlockByNumber',[hex(height),true]);
  if(!b)return;
  let n=0;
  for(const t of b.transactions){if(!t.to||!targets.has(t.to.toLowerCase()))continue;
  const r=await call('eth_getTransactionReceipt',[t.hash]);if(!r||r.blockHash!==b.hash)throw Error('receipt mismatch');
  const num=x=>x==null?null:BigInt(x).toString();
- await pool.query('INSERT INTO ink_nft_observed_calls VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING',[t.hash,t.to.toLowerCase(),t.input.slice(0,10),from,num(r.transactionIndex),num(r.status),num(r.gasUsed),num(r.effectiveGasPrice),num(r.l1Fee)]);n++;}
- await pool.query("UPDATE ink_nft_scan_cursor SET next_block=$1 WHERE name='calls'",[from+1]);
- console.log(JSON.stringify({type:'nft_observed_calls',block:from,calls:n,lag:head-from}));
+ await pool.query('INSERT INTO ink_nft_observed_calls VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING',[t.hash,t.to.toLowerCase(),t.input.slice(0,10),height,num(r.transactionIndex),num(r.status),num(r.gasUsed),num(r.effectiveGasPrice),num(r.l1Fee)]);n++;}
+ await pool.query("UPDATE ink_nft_scan_cursor SET next_block=$1 WHERE name='calls'",[height+1]);
+ console.log(JSON.stringify({type:'nft_observed_calls',block:height,calls:n,lag:head-height}));
+ }
  }
 
  async function enrich(){
