@@ -1,0 +1,29 @@
+import pg from 'pg';
+import {id} from 'ethers';
+import {setTimeout as sleep} from 'node:timers/promises';
+const pool=new pg.Pool({connectionString:process.env.DATABASE_URL,max:2});
+const rpc=process.env.INK_RPC_URL||'https://rpc-gel.inkonchain.com';
+const topic=id('Transfer(address,address,uint256)'),zero='0x'+'0'.repeat(64);
+const hex=n=>'0x'+n.toString(16);
+async function call(method,params=[]){const r=await fetch(rpc,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params}),signal:AbortSignal.timeout(10000)});const j=await r.json();if(!r.ok||j.error)throw Error('RPC '+method+' failed');return j.result;}
+async function scan(){
+ if(await call('eth_chainId')!=='0xdef1')throw Error('wrong chain');
+ await pool.query('CREATE TABLE IF NOT EXISTS ink_nft_scan_cursor (name text primary key, next_block bigint not null)');
+ await pool.query('CREATE TABLE IF NOT EXISTS ink_nft_mints (block_number bigint, block_hash text, tx_hash text, log_index integer, contract text, token_id text, recipient text, observed_at timestamptz default now(), primary key(block_hash,log_index))');
+ const head=Number(BigInt(await call('eth_blockNumber')));
+ await pool.query("INSERT INTO ink_nft_scan_cursor VALUES ('erc721', $1) ON CONFLICT DO NOTHING",[Math.max(0,head-3600)]);
+ while(true){try{
+ const tip=Number(BigInt(await call('eth_blockNumber')))-20;
+ const from=Number((await pool.query("SELECT next_block FROM ink_nft_scan_cursor WHERE name='erc721'")).rows[0].next_block);
+ if(from>tip){await sleep(5000);continue;}
+ const to=Math.min(from+49,tip);
+ const logs=await call('eth_getLogs',[{fromBlock:hex(from),toBlock:hex(to),topics:[topic,zero]}]);
+ const c=await pool.connect();let count=0;
+ try{await c.query('BEGIN');for(const l of logs){if(l.removed||l.topics.length!==4||l.data!=='0x')continue;
+ const q=await c.query('INSERT INTO ink_nft_mints(block_number,block_hash,tx_hash,log_index,contract,token_id,recipient) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING',[Number(BigInt(l.blockNumber)),l.blockHash,l.transactionHash,Number(BigInt(l.logIndex)),l.address,BigInt(l.topics[3]).toString(),'0x'+l.topics[2].slice(-40)]);count+=q.rowCount;}
+ await c.query("UPDATE ink_nft_scan_cursor SET next_block=$1 WHERE name='erc721'",[to+1]);await c.query('COMMIT');}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+ console.log(JSON.stringify({type:'nft_scan_batch',from,to,inserted:count,lag:tip-to}));
+ await sleep(1500);
+ }catch(e){console.log(JSON.stringify({type:'nft_scan_retry',error:e.message}));await sleep(15000);}}
+}
+await scan();
