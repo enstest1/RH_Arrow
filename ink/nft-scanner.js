@@ -15,7 +15,21 @@ async function scan(){
  const head=Number(BigInt(await call('eth_blockNumber')));
  await pool.query("INSERT INTO ink_nft_scan_cursor VALUES ('erc721', $1) ON CONFLICT DO NOTHING",[Math.max(0,head-3600)]);
  await pool.query('CREATE TABLE IF NOT EXISTS ink_nft_observed_calls (tx_hash text primary key, contract text, selector text, block_number bigint, tx_index integer, status integer, gas_used numeric, effective_gas_price numeric, l1_fee numeric)');
- let lastReport=0,lastEnrich=0,lastCalls=0;
+ let lastReport=0,lastEnrich=0,lastCalls=0,lastAnalysis=0;
+ async function analyze(){
+ const q=await pool.query(`WITH recent AS (SELECT * FROM ink_nft_observed_calls WHERE block_number >= (SELECT coalesce(max(block_number),0)-3600 FROM ink_nft_observed_calls)), classified AS (
+ SELECT c.*, EXISTS(SELECT 1 FROM ink_nft_mints m WHERE m.tx_hash=c.tx_hash AND lower(m.contract)=c.contract) AS minted FROM recent c
+ ), known AS (SELECT DISTINCT contract,selector FROM classified WHERE minted AND status=1)
+ SELECT c.contract,c.selector,count(*)::int AS attempts,count(*) FILTER(WHERE minted AND status=1)::int AS confirmed_mints,count(*) FILTER(WHERE status=0)::int AS reverted,count(*) FILTER(WHERE status=1 AND NOT minted)::int AS success_without_mint,
+ round(100.0*count(*) FILTER(WHERE minted AND status=1)/count(*),2) AS observed_mint_pct,
+ avg(gas_used*effective_gas_price+l1_fee) FILTER(WHERE minted AND status=1) AS mean_complete_mint_fee_wei,
+ avg(gas_used*effective_gas_price+l1_fee) FILTER(WHERE status=0) AS mean_complete_revert_fee_wei,
+ percentile_cont(0.5) WITHIN GROUP(ORDER BY tx_index) FILTER(WHERE minted AND status=1) AS median_mint_position,
+ count(*) FILTER(WHERE l1_fee IS NULL)::int AS missing_l1_fee
+ FROM classified c JOIN known k USING(contract,selector) GROUP BY c.contract,c.selector HAVING count(*)>=10 ORDER BY attempts DESC LIMIT 30`);
+ console.log(JSON.stringify({type:'nft_strategy_analysis',scope:'observed direct calls; last 3600 observed blocks; not causal',groups:q.rows}));
+ }
+
  async function observeCalls(){
  const q=await pool.query('SELECT DISTINCT contract FROM ink_nft_mints WHERE observed_at > now()-interval \'1 hour\' LIMIT 100');
  const targets=new Set(q.rows.map(x=>x.contract.toLowerCase()));
@@ -45,6 +59,7 @@ async function scan(){
  }
 
  while(true){try{
+ if(Date.now()-lastAnalysis>60000){lastAnalysis=Date.now();try{await analyze();}catch(e){console.log(JSON.stringify({type:'nft_analysis_error',error:e.message}));}}
  if(Date.now()-lastCalls>3000){lastCalls=Date.now();await observeCalls();}
  if(Date.now()-lastEnrich>15000){lastEnrich=Date.now();await enrich();}
  if(Date.now()-lastReport>60000){const stats=await pool.query(`SELECT contract,count(*)::int AS mints,count(DISTINCT tx_hash)::int AS transactions FROM ink_nft_mints WHERE observed_at>now()-interval '15 minutes' GROUP BY contract ORDER BY mints DESC LIMIT 20`);console.log(JSON.stringify({type:'nft_collection_activity',window:'15m observation time',collections:stats.rows}));lastReport=Date.now();}
