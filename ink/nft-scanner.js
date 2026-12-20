@@ -14,7 +14,26 @@ async function scan(){
  await pool.query('CREATE INDEX IF NOT EXISTS ink_nft_mints_tx_idx ON ink_nft_mints(tx_hash)');
  const head=Number(BigInt(await call('eth_blockNumber')));
  await pool.query("INSERT INTO ink_nft_scan_cursor VALUES ('erc721', $1) ON CONFLICT DO NOTHING",[Math.max(0,head-3600)]);
- let lastReport=0,lastEnrich=0;
+ await pool.query('CREATE TABLE IF NOT EXISTS ink_nft_observed_calls (tx_hash text primary key, contract text, selector text, block_number bigint, tx_index integer, status integer, gas_used numeric, effective_gas_price numeric, l1_fee numeric)');
+ let lastReport=0,lastEnrich=0,lastCalls=0;
+ async function observeCalls(){
+ const q=await pool.query('SELECT DISTINCT contract FROM ink_nft_mints WHERE observed_at > now()-interval \'1 hour\' LIMIT 100');
+ const targets=new Set(q.rows.map(x=>x.contract.toLowerCase()));
+ const head=Number(BigInt(await call('eth_blockNumber')))-20;
+ const cursor=await pool.query("INSERT INTO ink_nft_scan_cursor VALUES ('calls',$1) ON CONFLICT DO NOTHING",[Math.max(0,head-100)]);
+ const from=Number((await pool.query("SELECT next_block FROM ink_nft_scan_cursor WHERE name='calls'")).rows[0].next_block);
+ if(from>head)return;
+ const b=await call('eth_getBlockByNumber',[hex(from),true]);
+ if(!b)return;
+ let n=0;
+ for(const t of b.transactions){if(!t.to||!targets.has(t.to.toLowerCase()))continue;
+ const r=await call('eth_getTransactionReceipt',[t.hash]);if(!r||r.blockHash!==b.hash)throw Error('receipt mismatch');
+ const num=x=>x==null?null:BigInt(x).toString();
+ await pool.query('INSERT INTO ink_nft_observed_calls VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING',[t.hash,t.to.toLowerCase(),t.input.slice(0,10),from,num(r.transactionIndex),num(r.status),num(r.gasUsed),num(r.effectiveGasPrice),num(r.l1Fee)]);n++;}
+ await pool.query("UPDATE ink_nft_scan_cursor SET next_block=$1 WHERE name='calls'",[from+1]);
+ console.log(JSON.stringify({type:'nft_observed_calls',block:from,calls:n,lag:head-from}));
+ }
+
  async function enrich(){
  const q=await pool.query('SELECT DISTINCT m.tx_hash FROM ink_nft_mints m WHERE NOT EXISTS (SELECT 1 FROM ink_nft_receipts r WHERE r.tx_hash=m.tx_hash) LIMIT 10');
  let inserted=0;
@@ -26,6 +45,7 @@ async function scan(){
  }
 
  while(true){try{
+ if(Date.now()-lastCalls>3000){lastCalls=Date.now();await observeCalls();}
  if(Date.now()-lastEnrich>15000){lastEnrich=Date.now();await enrich();}
  if(Date.now()-lastReport>60000){const stats=await pool.query(`SELECT contract,count(*)::int AS mints,count(DISTINCT tx_hash)::int AS transactions FROM ink_nft_mints WHERE observed_at>now()-interval '15 minutes' GROUP BY contract ORDER BY mints DESC LIMIT 20`);console.log(JSON.stringify({type:'nft_collection_activity',window:'15m observation time',collections:stats.rows}));lastReport=Date.now();}
  const tip=Number(BigInt(await call('eth_blockNumber')))-20;
