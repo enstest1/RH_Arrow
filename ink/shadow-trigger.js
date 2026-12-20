@@ -1,3 +1,4 @@
+import pg from 'pg';
 import {Agent,request} from 'node:https';
 import {Interface,Wallet,getAddress} from 'ethers';
 import {performance} from 'node:perf_hooks';
@@ -31,8 +32,31 @@ for(const t of targets){
  const start=performance.now();t.prepared=await wallet.signTransaction(tx);log('shadow_prepared',{contract:t.contract,prepareMs:performance.now()-start});
 }
 log('shadow_trigger_started',{targets:targets.length,mode:'offline signing only'});
+const pool=process.env.DATABASE_URL?new pg.Pool({connectionString:process.env.DATABASE_URL,max:1}):null;
+const probes=new Map();
+let lastRefresh=0;
+async function refreshProbes(){
+ if(!pool)return;
+ const q=await pool.query("SELECT contract,state_methods FROM ink_nft_target_review WHERE status='pending_review' ORDER BY updated_at DESC LIMIT 20");
+ const next=new Map();
+ for(const row of q.rows)for(const method of row.state_methods){
+ if(!/^[A-Za-z][A-Za-z0-9_]*$/.test(method))continue;
+ const key=row.contract+':'+method;
+ const iface=new Interface(['function '+method+'() view returns (bool)']);
+ next.set(key,probes.get(key)||{contract:getAddress(row.contract),method,iface,data:iface.encodeFunctionData(method),previous:null});
+ }
+ probes.clear();for(const [k,v] of next)probes.set(k,v);
+ log('shadow_review_refresh',{probes:probes.size});
+}
 let lastProbe=0;
 while(true){
+ if(Date.now()-lastRefresh>60000){lastRefresh=Date.now();try{await refreshProbes();}catch{log('shadow_review_refresh_error',{});}}
+ await Promise.allSettled([...probes.values()].map(async p=>{try{
+ const start=performance.now();const raw=await rpc('eth_call',[{to:p.contract,data:p.data},'latest']);
+ const open=p.iface.decodeFunctionResult(p.method,raw)[0]===true;
+ if(p.previous!==open)log('shadow_readonly_state',{contract:p.contract,method:p.method,open,baseline:p.previous===null,rpcMs:performance.now()-start});
+ p.previous=open;
+ }catch{log('shadow_readonly_error',{contract:p.contract,method:p.method});}}));
  if(Date.now()-lastProbe>30000){lastProbe=Date.now();try{const start=performance.now();await rpc('eth_blockNumber');log('shadow_rpc_probe',{ms:performance.now()-start});}catch{log('shadow_rpc_probe_error',{});}}
  await Promise.allSettled(targets.map(async t=>{
  try{const start=performance.now();const raw=await rpc('eth_call',[{to:t.contract,data:t.stateData},'latest']);const open=t.iface.decodeFunctionResult(t.stateMethod,raw)[0]===true;const detected=performance.now();
