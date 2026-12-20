@@ -8,6 +8,19 @@ on:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: test-only
+          POSTGRES_DB: ink_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -28,3 +41,8 @@ jobs:
       - run: node --test ink/pipeline-replay.test.js
 
       - run: node --test ink/execution-policy.test.js
+
+      - run: node --test ink/execution-integration.test.js
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:test-only@localhost:5432/ink_test
+      - run: for f in ink/*.js; do node --check "$f"; done
