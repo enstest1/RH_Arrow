@@ -16,7 +16,14 @@ async function scan(){
  await pool.query("INSERT INTO ink_nft_scan_cursor VALUES ('erc721', $1) ON CONFLICT DO NOTHING",[Math.max(0,head-3600)]);
  await pool.query('CREATE TABLE IF NOT EXISTS ink_nft_observed_calls (tx_hash text primary key, contract text, selector text, block_number bigint, tx_index integer, status integer, gas_used numeric, effective_gas_price numeric, l1_fee numeric)');
  await pool.query('CREATE TABLE IF NOT EXISTS ink_nft_abi_discovery (contract text primary key, abi jsonb, checked_at timestamptz default now(), verified boolean not null)');
- let lastReport=0,lastEnrich=0,lastCalls=0,lastAnalysis=0,lastDiscovery=0;
+ await pool.query('CREATE TABLE IF NOT EXISTS ink_nft_block_times (block_number bigint primary key, block_hash text, block_time timestamptz)');
+ await pool.query('CREATE TABLE IF NOT EXISTS ink_nft_target_review (contract text primary key, state_methods jsonb, mint_methods jsonb, status text default \'pending_review\', updated_at timestamptz default now())');
+ let lastReport=0,lastEnrich=0,lastCalls=0,lastAnalysis=0,lastDiscovery=0,lastLaunch=0;
+ async function launchReport(){
+ const q=await pool.query(`WITH bins AS (SELECT lower(m.contract) AS contract,date_trunc('minute',b.block_time) AS minute,count(*)::int AS mints,count(DISTINCT m.tx_hash)::int AS txs FROM ink_nft_mints m JOIN ink_nft_block_times b ON b.block_number=m.block_number AND b.block_hash=m.block_hash WHERE b.block_time>now()-interval '1 hour' GROUP BY 1,2) SELECT contract,min(minute) AS first_observed_minute,max(minute) AS last_observed_minute,sum(mints)::int AS observed_mints,max(mints) AS peak_mints_per_minute,sum(txs)::int AS transactions FROM bins GROUP BY contract ORDER BY observed_mints DESC LIMIT 20`);
+ console.log(JSON.stringify({type:'nft_launch_activity',scope:'covered blocks only; not verified launch or sellout',collections:q.rows}));
+ }
+
  async function discoverAbis(){
  const q=await pool.query(`SELECT lower(m.contract) AS contract,count(*) AS n FROM ink_nft_mints m LEFT JOIN ink_nft_abi_discovery a ON a.contract=lower(m.contract) WHERE a.contract IS NULL OR (NOT a.verified AND a.checked_at<now()-interval '1 day') GROUP BY lower(m.contract) ORDER BY n DESC LIMIT 3`);
  for(const {contract} of q.rows){try{
@@ -27,6 +34,7 @@ async function scan(){
  await pool.query('INSERT INTO ink_nft_abi_discovery(contract,abi,verified) VALUES($1,$2,$3) ON CONFLICT(contract) DO UPDATE SET abi=excluded.abi,verified=excluded.verified,checked_at=now()',[contract,verified?JSON.stringify(j.abi):null,verified]);
  const state=verified?j.abi.filter(x=>x.type==='function'&&['view','pure'].includes(x.stateMutability)&&x.outputs?.length===1&&x.outputs[0].type==='bool'&&/mint|sale|public/i.test(x.name)).map(x=>x.name):[];
  const mint=verified?j.abi.filter(x=>x.type==='function'&&['payable','nonpayable'].includes(x.stateMutability)&&/mint/i.test(x.name)).map(x=>x.name):[];
+ if(verified&&state.length&&mint.length)await pool.query('INSERT INTO ink_nft_target_review(contract,state_methods,mint_methods) VALUES($1,$2,$3) ON CONFLICT(contract) DO UPDATE SET state_methods=excluded.state_methods,mint_methods=excluded.mint_methods,updated_at=now()',[contract,JSON.stringify(state),JSON.stringify(mint)]);
  console.log(JSON.stringify({type:'nft_abi_discovery',contract,verified,stateCandidates:state,mintCandidates:mint}));
  }catch(e){console.log(JSON.stringify({type:'nft_abi_discovery_error',contract,error:e.message}));}}
  }
@@ -55,6 +63,7 @@ async function scan(){
  for(let height=from;height<=Math.min(head,from+7);height++){
  const b=await call('eth_getBlockByNumber',[hex(height),true]);
  if(!b)return;
+ await pool.query('INSERT INTO ink_nft_block_times VALUES($1,$2,to_timestamp($3)) ON CONFLICT(block_number) DO UPDATE SET block_hash=excluded.block_hash,block_time=excluded.block_time',[height,b.hash,Number(BigInt(b.timestamp))]);
  let n=0;
  for(const t of b.transactions){if(!t.to||!targets.has(t.to.toLowerCase()))continue;
  const r=await call('eth_getTransactionReceipt',[t.hash]);if(!r||r.blockHash!==b.hash)throw Error('receipt mismatch');
@@ -76,6 +85,7 @@ async function scan(){
  }
 
  while(true){try{
+ if(Date.now()-lastLaunch>60000){lastLaunch=Date.now();try{await launchReport();}catch(e){console.log(JSON.stringify({type:'nft_launch_error',error:e.message}));}}
  if(Date.now()-lastDiscovery>120000){lastDiscovery=Date.now();try{await discoverAbis();}catch(e){console.log(JSON.stringify({type:'nft_abi_discovery_error',error:e.message}));}}
  if(Date.now()-lastAnalysis>60000){lastAnalysis=Date.now();try{await analyze();}catch(e){console.log(JSON.stringify({type:'nft_analysis_error',error:e.message}));}}
  if(Date.now()-lastCalls>3000){lastCalls=Date.now();await observeCalls();}
