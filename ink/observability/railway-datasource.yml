@@ -1,0 +1,7 @@
+apiVersion: 1
+datasources:
+  - name: Ink Prometheus
+    type: prometheus
+    access: proxy
+    url: http://ink-prometheus.railway.internal:9090
+    isDefault: true

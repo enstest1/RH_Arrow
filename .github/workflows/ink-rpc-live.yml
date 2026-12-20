@@ -1,0 +1,24 @@
+name: Ink RPC live latency (GitHub US runner)
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/ink-nft-only]
+    paths:
+      - 'ink/live-latency.js'
+      - '.github/workflows/ink-rpc-live.yml'
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Measure public Ink RPC endpoints
+        run: node ink/live-latency.js
+        env:
+          ROUNDS: 30
+          TIMEOUT_MS: 5000

@@ -1,0 +1,88 @@
+{
+  "asOf": "2026-12-19",
+  "chainId": 57073,
+  "projects": [
+    {
+      "name": "EVMINDS",
+      "source": "https://x.com/evmindsagent",
+      "supply": 10000,
+      "contract": null,
+      "abi": null,
+      "status": "unverified_discovery",
+      "executionEnabled": false
+    },
+    {
+      "name": "Bonkiez",
+      "source": "https://x.com/bonkiezINK",
+      "supply": 3333,
+      "contract": null,
+      "abi": null,
+      "status": "unverified_discovery",
+      "executionEnabled": false
+    },
+    {
+      "name": "Inknecks",
+      "source": "https://x.com/inknecks_",
+      "supply": 3332,
+      "contract": null,
+      "abi": null,
+      "status": "unverified_discovery",
+      "executionEnabled": false
+    },
+    {
+      "name": "Noise Skulls",
+      "source": "https://x.com/noesskull",
+      "supply": 3333,
+      "contract": null,
+      "abi": null,
+      "status": "unverified_discovery",
+      "executionEnabled": false
+    },
+    {
+      "name": "QuantInk",
+      "source": "https://x.com/Quantinks",
+      "supply": 4444,
+      "contract": null,
+      "abi": null,
+      "status": "unverified_discovery",
+      "executionEnabled": false
+    },
+    {
+      "name": "Inkubit",
+      "source": "https://x.com/Inkubit_nft",
+      "supply": 3984,
+      "contract": null,
+      "abi": null,
+      "status": "unverified_discovery",
+      "executionEnabled": false
+    },
+    {
+      "name": "Primordia",
+      "source": "https://x.com/PrimordiaInk",
+      "supply": 2500,
+      "contract": null,
+      "abi": null,
+      "status": "unverified_discovery",
+      "executionEnabled": false
+    },
+    {
+      "name": "Gloopy",
+      "source": "https://x.com/GloopyINK",
+      "supply": 999,
+      "contract": null,
+      "abi": null,
+      "status": "unverified_discovery",
+      "executionEnabled": false
+    },
+    {
+      "name": "Decohere",
+      "source": "https://x.com/Decohereproof",
+      "supply": 2148,
+      "contract": null,
+      "abi": null,
+      "status": "unverified_discovery",
+      "executionEnabled": false
+    }
+  ],
+  "researchSource": "https://northbound.cc/fresh-nft-projects"
+}

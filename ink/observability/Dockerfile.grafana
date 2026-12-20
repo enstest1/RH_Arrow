@@ -1,0 +1,3 @@
+FROM grafana/grafana:12.0.2
+COPY ink/observability/railway-datasource.yml /etc/grafana/provisioning/datasources/ink.yml
+ENV GF_AUTH_ANONYMOUS_ENABLED=false GF_USERS_ALLOW_SIGN_UP=false
